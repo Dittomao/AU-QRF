@@ -16,7 +16,7 @@ import {
   type EmergencyPing,
 } from '../campus/qrDispatch';
 
-const HERO_IMG_SRC = '/src/assets/images/alliance_campus_hero_1796847521285.jpg';
+const HERO_IMG_SRC = '/assets/aistudio/DJI_0125-2-scaled_f989ce1c.jpg';
 const PLACARD_IMG_SRC = '/src/assets/images/qr_corridor_placard_1796847521174.jpg';
 
 export interface SafetyPortalProps {
@@ -199,10 +199,10 @@ export function SafetyPortal({
                   {!heroImgFailed ? (
                     <img
                       src={HERO_IMG_SRC}
-                      alt="Alliance University Central Campus academic block and landscaped walkways in morning daylight"
+                      alt="Aerial view of Alliance University Central Campus in Anekal showing the domed Chancellery, Central Library, Engineering Block, and landscaped grounds"
                       referrerPolicy="no-referrer"
                       onError={() => setHeroImgFailed(true)}
-                      className="w-full h-full object-cover"
+                      className="w-full h-full object-cover object-center"
                     />
                   ) : (
                     <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-gradient-to-br from-[#EAE6DE] to-[#DDD8CE]">
@@ -219,7 +219,7 @@ export function SafetyPortal({
                   )}
                 </div>
                 <figcaption className="mt-2.5 text-xs text-[#636A73] flex items-center justify-between gap-4">
-                  <span>Central Academic Quadrangle, Anekal Campus</span>
+                  <span>Alliance University Central Campus, Anekal — Aerial View</span>
                   <span className="font-mono tabular-nums">12.7305° N, 77.7094° E</span>
                 </figcaption>
               </figure>
