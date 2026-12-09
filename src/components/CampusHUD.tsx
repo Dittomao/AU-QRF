@@ -1,3 +1,5 @@
+import { AnimatePresence, motion } from 'motion/react';
+import { PANEL_TRANSITION } from '../motion/transitions';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -8,6 +10,7 @@ import {
   Eye,
   EyeOff,
   Layers,
+  LogOut,
   QrCode,
   Radio,
   RotateCcw,
@@ -68,6 +71,7 @@ interface CampusHUDProps {
   onResolvePing: (pingId: string) => void;
   onBackToPortal: () => void;
   onOpenClientSos: () => void;
+  onSignOut: () => void;
   registerLabelRef: (id: LandmarkId, el: HTMLElement | null) => void;
   registerQrBeaconRef: (beaconId: string, el: HTMLElement | null) => void;
   registerCompassRef: (el: HTMLElement | null) => void;
@@ -102,6 +106,7 @@ export function CampusHUD({
   onResolvePing,
   onBackToPortal,
   onOpenClientSos,
+  onSignOut,
   registerLabelRef,
   registerQrBeaconRef,
   registerCompassRef,
@@ -237,6 +242,18 @@ export function CampusHUD({
           <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span>Client SOS</span>
         </button>
+
+        <button
+          type="button"
+          onClick={onSignOut}
+          aria-label="Sign out of QRF Command"
+          title="Lock QRF Command Console"
+          className="px-3 rounded-lg border border-white/12 text-slate-300 hover:border-white/35 hover:text-white shadow-lg inline-flex items-center gap-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
+          style={{ backgroundColor: 'rgba(14, 19, 24, 0.88)' }}
+        >
+          <LogOut className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span className="hidden lg:inline">Sign Out</span>
+        </button>
       </header>
 
       {/* Projected 3D Building Pin Markers (positioned directly via DOM transform refs) */}
@@ -254,6 +271,7 @@ export function CampusHUD({
               key={lm.id}
               ref={(el) => registerLabelRef(lm.id, el)}
               type="button"
+              data-projected-marker="true"
               onClick={() => onSelectLandmark(lm.id)}
               aria-label={`Inspect ${lm.name}`}
               aria-pressed={isSelected}
@@ -293,6 +311,7 @@ export function CampusHUD({
               key={beacon.id}
               ref={(el) => registerQrBeaconRef(beacon.id, el)}
               type="button"
+              data-projected-marker="true"
               onClick={() => onTriggerBeaconPing(beacon, '3d-beacon')}
               aria-label={`Trigger emergency QR ping at ${beacon.id} (${beacon.buildingName}, ${beacon.floorName}, ${beacon.sideLabel})`}
               className={`absolute top-0 left-0 px-2 py-1 rounded text-[11px] font-mono font-semibold whitespace-nowrap border shadow-lg inline-flex items-center gap-1 transition-colors cursor-pointer ${
@@ -319,7 +338,7 @@ export function CampusHUD({
       <div className="pointer-events-none fixed inset-x-0 bottom-3 sm:bottom-4 flex justify-center px-3">
         <section
           aria-label="Campus 3D controls"
-          className="pointer-events-none w-full max-w-[980px] flex flex-col items-center transition-transform duration-200 ease-out"
+          className="pointer-events-none w-full max-w-[980px] flex flex-col items-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]"
           style={{
             transform: hudCollapsed
               ? 'translateY(calc(100% - 34px))'
@@ -354,70 +373,88 @@ export function CampusHUD({
             style={{ backgroundColor: 'rgba(14, 19, 24, 0.94)' }}
           >
             {/* Active QRF Emergency Alert Banner (cleanly docked on a single sleek row) */}
-            {activePing &&
-              activePing.status !== 'resolved' &&
-              activePing.status !== 'cancelled' && (
-                <div
-                  className="px-3.5 sm:px-4 py-1.5 border-b border-red-500/40 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2"
-                  style={{ backgroundColor: 'rgba(127, 29, 29, 0.55)' }}
-                  role="status"
-                  aria-label="Active QRF Emergency Alert"
-                >
-                  <div className="flex items-center gap-2 text-xs min-w-0 truncate">
-                    <span className="inline-flex items-center gap-1 font-mono font-bold text-white bg-red-700 px-2 py-0.5 rounded shrink-0">
-                      <Radio className="w-3 h-3" aria-hidden="true" />
-                      {activePing.beaconId}
-                    </span>
-                    <span className="font-semibold text-white truncate">
-                      {getEmergencyCategoryMeta(activePing.category ?? 'medical').shortLabel} ·{' '}
-                      {activePing.buildingName} · {activePing.floorName} · {activePing.sideLabel}
-                    </span>
-                    {activePing.note && (
-                      <span className="hidden xl:inline text-red-100/85 truncate max-w-[220px]">
-                        — {activePing.note}
-                      </span>
-                    )}
-                    <span className="text-red-100/90 font-mono shrink-0">
-                      ETA ~{formatEta(activePing.etaSeconds)} ({activePing.distanceMeters}m)
-                    </span>
-                  </div>
+            <AnimatePresence initial={false}>
+              {activePing &&
+                activePing.status !== 'resolved' &&
+                activePing.status !== 'cancelled' && (
+                  <motion.div
+                    key={`hud-alert-${activePing.pingId}`}
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: 'auto' }}
+                    exit={{ opacity: 0, height: 0 }}
+                    transition={PANEL_TRANSITION}
+                    className="overflow-hidden border-b border-red-500/40"
+                    style={{ backgroundColor: 'rgba(127, 29, 29, 0.55)' }}
+                    role="status"
+                    aria-label="Active QRF Emergency Alert"
+                  >
+                    <div className="px-3.5 sm:px-4 py-1.5 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs min-w-0 truncate">
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-white bg-red-700 px-2 py-0.5 rounded shrink-0">
+                          <Radio className="w-3 h-3" aria-hidden="true" />
+                          {activePing.beaconId}
+                        </span>
+                        <span className="font-semibold text-white truncate">
+                          {getEmergencyCategoryMeta(activePing.category ?? 'medical').shortLabel} ·{' '}
+                          {activePing.buildingName} · {activePing.floorName} · {activePing.sideLabel}
+                        </span>
+                        {activePing.note && (
+                          <span className="hidden xl:inline text-red-100/85 truncate max-w-[220px]">
+                            — {activePing.note}
+                          </span>
+                        )}
+                        <span className="text-red-100/90 font-mono shrink-0">
+                          ETA ~{formatEta(activePing.etaSeconds)} ({activePing.distanceMeters}m)
+                        </span>
+                      </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={onFocusActivePing}
-                      className="px-2.5 py-1 rounded border border-white/25 bg-white/10 text-white hover:bg-white/20 text-xs font-medium cursor-pointer"
-                    >
-                      Focus Floor
-                    </button>
-                    {activePing.status === 'incoming' ? (
-                      <button
-                        type="button"
-                        onClick={() => onDispatchPing(activePing.pingId)}
-                        className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer"
-                      >
-                        Dispatch QRF
-                      </button>
-                    ) : (
-                      <span className="px-2 py-1 rounded bg-sky-500/25 border border-sky-400/50 text-sky-100 text-xs font-medium">
-                        QRF En Route
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => onResolvePing(activePing.pingId)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-400/50 bg-emerald-950/60 text-emerald-100 hover:bg-emerald-900/80 text-xs font-medium cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Resolve</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={onFocusActivePing}
+                          className="px-2.5 py-1 rounded border border-white/25 bg-white/10 text-white hover:bg-white/20 text-xs font-medium cursor-pointer"
+                        >
+                          Focus Floor
+                        </button>
+                        {activePing.status === 'incoming' ? (
+                          <button
+                            type="button"
+                            onClick={() => onDispatchPing(activePing.pingId)}
+                            className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-semibold cursor-pointer"
+                          >
+                            Dispatch QRF
+                          </button>
+                        ) : (
+                          <span className="px-2 py-1 rounded bg-sky-500/25 border border-sky-400/50 text-sky-100 text-xs font-medium">
+                            QRF En Route
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onResolvePing(activePing.pingId)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-400/50 bg-emerald-950/60 text-emerald-100 hover:bg-emerald-900/80 text-xs font-medium cursor-pointer"
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Resolve</span>
+                        </button>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+            </AnimatePresence>
 
             {/* Integrated Architectural Landmark Spec + Multi-Floor Dissection Strip */}
-            {isBuildingFocused && (
-              <div className="px-3.5 sm:px-4 py-2.5 border-b border-white/10 flex flex-col gap-2">
+            <AnimatePresence initial={false}>
+              {isBuildingFocused && (
+                <motion.div
+                  key={`hud-spec-${selectedLandmark.id}`}
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: 'auto' }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={PANEL_TRANSITION}
+                  className="overflow-hidden border-b border-white/10"
+                >
+                  <div className="px-3.5 sm:px-4 py-2.5 flex flex-col gap-2">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
@@ -615,8 +652,10 @@ export function CampusHUD({
                     ))}
                   </div>
                 )}
-              </div>
-            )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             {/* Row 1: Campus Landmarks Camera Presets */}
             <div className="px-3 pt-2.5 pb-2 border-b border-white/10">

@@ -32,6 +32,7 @@ export interface QRFCommandViewProps {
   onCloseModal: () => void;
   onBackToPortal: () => void;
   onOpenClientSos: (beaconId?: string) => void;
+  onSignOut: () => void;
   focusRequestBeacon: QRBeacon | null;
   onConsumeFocusRequest: () => void;
 }
@@ -49,6 +50,7 @@ export function QRFCommandView({
   onCloseModal,
   onBackToPortal,
   onOpenClientSos,
+  onSignOut,
   focusRequestBeacon,
   onConsumeFocusRequest,
 }: QRFCommandViewProps) {
@@ -439,6 +441,7 @@ export function QRFCommandView({
         onResolvePing={onResolvePing}
         onBackToPortal={onBackToPortal}
         onOpenClientSos={() => onOpenClientSos()}
+        onSignOut={onSignOut}
         registerLabelRef={registerLabelRef}
         registerQrBeaconRef={registerQrBeaconRef}
         registerCompassRef={registerCompassRef}

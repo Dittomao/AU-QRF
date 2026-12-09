@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
+import { PAGE_TRANSITION } from './motion/transitions';
 import {
   buildAppRouteUrl,
   createEmergencyPing,
@@ -14,6 +16,7 @@ import {
 import { ClientEmergencyPortal } from './components/ClientEmergencyPortal';
 import { QRCodeModal, type QRFModalTab } from './components/QRCodeModal';
 import { QRFCommandView } from './components/QRFCommandView';
+import { QRFLoginGate } from './components/QRFLoginGate';
 import { SafetyPortal } from './components/SafetyPortal';
 import {
   clearResolvedEmergencies,
@@ -25,6 +28,11 @@ import {
   updateEmergencyNote,
   updateEmergencyStatus,
 } from './services/emergencySync';
+import {
+  getQrfSession,
+  logoutQrfOfficer,
+  type QrfClientSession,
+} from './services/qrfAuthClient';
 
 interface RouteState {
   view: AppViewMode;
@@ -57,6 +65,7 @@ export default function App() {
     return firstActive?.pingId ?? null;
   });
   const [focusRequestBeacon, setFocusRequestBeacon] = useState<QRBeacon | null>(null);
+  const [qrfSession, setQrfSession] = useState<QrfClientSession | null>(() => getQrfSession());
 
   const [modalState, setModalState] = useState<{
     open: boolean;
@@ -245,98 +254,158 @@ export default function App() {
     [navigate, route.view],
   );
 
+  const handleSignOutQrf = useCallback(async () => {
+    setModalState((prev) => ({ ...prev, open: false }));
+    setQrfSession(null);
+    await logoutQrfOfficer();
+  }, []);
+
+  const activeUnresolvedCount = pings.filter(
+    (p) => p.status !== 'resolved' && p.status !== 'cancelled',
+  ).length;
+
   return (
-    <div data-app-view={route.view}>
-      {route.view === 'portal' && (
-        <SafetyPortal
-          activePings={pings}
-          onOpenQrfCommand={(buildingId) => navigate('qrf', { buildingId })}
-          onOpenClientSos={(beaconId) =>
-            navigate('client', {
-              beaconId: beaconId ?? null,
-              isQrScannedEntry: Boolean(beaconId),
-            })
-          }
-          onOpenQrPlacards={(bId, fIdx) => handleOpenModal('qr-codes', bId, fIdx)}
-        />
-      )}
+    <MotionConfig reducedMotion="user">
+      <div data-app-view={route.view}>
+        <AnimatePresence mode="wait" initial={false}>
+          {route.view === 'portal' && (
+            <motion.div
+              key="view-portal"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={PAGE_TRANSITION}
+            >
+              <SafetyPortal
+                activePings={pings}
+                onOpenQrfCommand={(buildingId) => navigate('qrf', { buildingId })}
+                onOpenClientSos={(beaconId) =>
+                  navigate('client', {
+                    beaconId: beaconId ?? null,
+                    isQrScannedEntry: Boolean(beaconId),
+                  })
+                }
+                onOpenQrPlacards={(bId, fIdx) => handleOpenModal('qr-codes', bId, fIdx)}
+              />
+            </motion.div>
+          )}
 
-      {route.view === 'client' && (
-        <ClientEmergencyPortal
-          scannedBeacon={route.qrBeacon}
-          isQrScannedEntry={route.isQrScannedEntry}
-          pings={pings}
-          onSubmitEmergency={handleSubmitEmergency}
-          onUpdateCategory={handleUpdateCategory}
-          onUpdateNote={handleUpdateNote}
-          onCancelPing={handleCancelPing}
-          onBeaconScanned={(beacon) =>
-            navigate('client', {
-              beaconId: beacon.id,
-              isQrScannedEntry: true,
-            })
-          }
-          onScanAnother={() =>
-            navigate('client', {
-              beaconId: null,
-              isQrScannedEntry: false,
-            })
-          }
-          onOpenQrPlacards={() => handleOpenModal('qr-codes', 'learning-centre-2', 3)}
-          onBackToPortal={() => navigate('portal')}
-          onOpenQrfDemo={(buildingId) => navigate('qrf', { buildingId })}
-        />
-      )}
+          {route.view === 'client' && (
+            <motion.div
+              key="view-client"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={PAGE_TRANSITION}
+            >
+              <ClientEmergencyPortal
+                scannedBeacon={route.qrBeacon}
+                isQrScannedEntry={route.isQrScannedEntry}
+                pings={pings}
+                onSubmitEmergency={handleSubmitEmergency}
+                onUpdateCategory={handleUpdateCategory}
+                onUpdateNote={handleUpdateNote}
+                onCancelPing={handleCancelPing}
+                onBeaconScanned={(beacon) =>
+                  navigate('client', {
+                    beaconId: beacon.id,
+                    isQrScannedEntry: true,
+                  })
+                }
+                onScanAnother={() =>
+                  navigate('client', {
+                    beaconId: null,
+                    isQrScannedEntry: false,
+                  })
+                }
+                onOpenQrPlacards={() => handleOpenModal('qr-codes', 'learning-centre-2', 3)}
+                onBackToPortal={() => navigate('portal')}
+                onOpenQrfDemo={(buildingId) => navigate('qrf', { buildingId })}
+              />
+            </motion.div>
+          )}
 
-      {route.view === 'qrf' && (
-        <QRFCommandView
+          {route.view === 'qrf' && !qrfSession && (
+            <motion.div
+              key="view-qrf-login"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={PAGE_TRANSITION}
+            >
+              <QRFLoginGate
+                activeAlertCount={activeUnresolvedCount}
+                onAuthenticated={(session) => setQrfSession(session)}
+                onBackToPortal={() => navigate('portal')}
+                onOpenClientSos={() =>
+                  navigate('client', { beaconId: null, isQrScannedEntry: false })
+                }
+              />
+            </motion.div>
+          )}
+
+          {route.view === 'qrf' && qrfSession && (
+            <motion.div
+              key="view-qrf"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            >
+              <QRFCommandView
+                pings={pings}
+                activePingId={activePingId}
+                initialFocusBuildingId={route.focusBuildingId}
+                modalOpen={modalState.open}
+                onSelectActivePingId={setActivePingId}
+                onTriggerBeaconPing={handleTriggerBeaconPing}
+                onDispatchPing={handleDispatchPing}
+                onResolvePing={handleResolvePing}
+                onOpenModal={handleOpenModal}
+                onCloseModal={() => setModalState((prev) => ({ ...prev, open: false }))}
+                onBackToPortal={() => navigate('portal')}
+                onOpenClientSos={(beaconId) =>
+                  navigate('client', {
+                    beaconId: beaconId ?? null,
+                    isQrScannedEntry: Boolean(beaconId),
+                  })
+                }
+                onSignOut={() => void handleSignOutQrf()}
+                focusRequestBeacon={focusRequestBeacon}
+                onConsumeFocusRequest={() => setFocusRequestBeacon(null)}
+              />
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Shared Floor QR Placards & QRF Dispatch Console Modal */}
+        <QRCodeModal
+          open={modalState.open}
+          initialTab={modalState.tab}
+          buildingId={modalState.buildingId}
+          floorIndex={modalState.floorIndex}
           pings={pings}
           activePingId={activePingId}
-          initialFocusBuildingId={route.focusBuildingId}
-          modalOpen={modalState.open}
-          onSelectActivePingId={setActivePingId}
-          onTriggerBeaconPing={handleTriggerBeaconPing}
+          onClose={() => setModalState((prev) => ({ ...prev, open: false }))}
+          onChangeBuildingFloor={(bId, fIdx) =>
+            setModalState((prev) => ({
+              ...prev,
+              buildingId: bId,
+              floorIndex: fIdx,
+            }))
+          }
+          onTriggerScan={handleTriggerBeaconPing}
+          onOpenClientSos={(beaconId) =>
+            navigate('client', { beaconId, isQrScannedEntry: true })
+          }
+          onFocusPing={handleFocusPingFromModal}
           onDispatchPing={handleDispatchPing}
           onResolvePing={handleResolvePing}
-          onOpenModal={handleOpenModal}
-          onCloseModal={() => setModalState((prev) => ({ ...prev, open: false }))}
-          onBackToPortal={() => navigate('portal')}
-          onOpenClientSos={(beaconId) =>
-            navigate('client', {
-              beaconId: beaconId ?? null,
-              isQrScannedEntry: Boolean(beaconId),
-            })
-          }
-          focusRequestBeacon={focusRequestBeacon}
-          onConsumeFocusRequest={() => setFocusRequestBeacon(null)}
+          onClearResolved={handleClearResolved}
+          isQrfAuthenticated={Boolean(qrfSession)}
+          onRequireQrfLogin={() => navigate('qrf')}
         />
-      )}
-
-      {/* Shared Floor QR Placards & QRF Dispatch Console Modal */}
-      <QRCodeModal
-        open={modalState.open}
-        initialTab={modalState.tab}
-        buildingId={modalState.buildingId}
-        floorIndex={modalState.floorIndex}
-        pings={pings}
-        activePingId={activePingId}
-        onClose={() => setModalState((prev) => ({ ...prev, open: false }))}
-        onChangeBuildingFloor={(bId, fIdx) =>
-          setModalState((prev) => ({
-            ...prev,
-            buildingId: bId,
-            floorIndex: fIdx,
-          }))
-        }
-        onTriggerScan={handleTriggerBeaconPing}
-        onOpenClientSos={(beaconId) =>
-          navigate('client', { beaconId, isQrScannedEntry: true })
-        }
-        onFocusPing={handleFocusPingFromModal}
-        onDispatchPing={handleDispatchPing}
-        onResolvePing={handleResolvePing}
-        onClearResolved={handleClearResolved}
-      />
-    </div>
+      </div>
+    </MotionConfig>
   );
 }

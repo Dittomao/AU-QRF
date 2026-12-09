@@ -1,5 +1,10 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { ArrowUpRight, QrCode, ShieldAlert } from 'lucide-react';
+import {
+  HERO_ITEM_TRANSITION,
+  PANEL_TRANSITION,
+} from '../motion/transitions';
 import {
   ALL_QR_BEACONS,
   DISSECTABLE_BUILDINGS,
@@ -100,32 +105,46 @@ export function SafetyPortal({
       </header>
 
       {/* Active Alert Strip (only shown when a real unresolved SOS exists) */}
-      {unresolvedCount > 0 && (
-        <div className="bg-[#991B1B] text-white border-b border-[#7F1D1D]">
-          <div className="max-w-[1200px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-4 text-sm">
-            <div className="flex items-center gap-2.5">
-              <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="font-medium">
-                {unresolvedCount} active campus emergency{' '}
-                {unresolvedCount === 1 ? 'alert' : 'alerts'} awaiting Quick Reaction Force attention
-              </span>
+      <AnimatePresence initial={false}>
+        {unresolvedCount > 0 && (
+          <motion.div
+            key="portal-alert-strip"
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={PANEL_TRANSITION}
+            className="bg-[#991B1B] text-white border-b border-[#7F1D1D] overflow-hidden"
+          >
+            <div className="max-w-[1200px] mx-auto px-6 py-2.5 flex flex-wrap items-center justify-between gap-4 text-sm">
+              <div className="flex items-center gap-2.5">
+                <ShieldAlert className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="font-medium">
+                  {unresolvedCount} active campus emergency{' '}
+                  {unresolvedCount === 1 ? 'alert' : 'alerts'} awaiting Quick Reaction Force attention
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onOpenQrfCommand()}
+                className="font-medium underline underline-offset-4 hover:text-red-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Inspect in 3D Command
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenQrfCommand()}
-              className="font-medium underline underline-offset-4 hover:text-red-100 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Inspect in 3D Command
-            </button>
-          </div>
-        </div>
-      )}
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <main className="flex-1">
         {/* Dominant Editorial Hero (2-Column items-stretch) */}
         <section className="max-w-[1200px] mx-auto px-6 pt-12 pb-14 lg:pt-16 lg:pb-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-            <div className="lg:col-span-6 flex flex-col justify-between py-1">
+            <motion.div
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={HERO_ITEM_TRANSITION(0)}
+              className="lg:col-span-6 flex flex-col justify-between py-1"
+            >
               <div className="space-y-6">
                 <p className="text-sm text-[#525862]">
                   Alliance University · Central Campus, Anekal · Quick Reaction Force
@@ -149,24 +168,32 @@ export function SafetyPortal({
                 <button
                   type="button"
                   onClick={() => onOpenClientSos()}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C]"
+                  className="group inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] hover:shadow-sm rounded-md whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C]"
                 >
                   <span>Scan Corner QR (SOS)</span>
-                  <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
+                  <ArrowUpRight
+                    className="w-4 h-4 transition-transform duration-150 ease-out group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                    aria-hidden="true"
+                  />
                 </button>
 
                 <button
                   type="button"
                   onClick={() => onOpenQrfCommand()}
-                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-[#14171A] bg-white hover:bg-[#EFECE6] border border-[#CCC7BC] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A]"
+                  className="inline-flex items-center gap-2 px-5 py-3 text-sm font-medium text-[#14171A] bg-white hover:bg-[#EFECE6] hover:border-[#ABA599] border border-[#CCC7BC] rounded-md whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#14171A]"
                 >
                   <span>Launch 3D QRF Command</span>
                 </button>
               </div>
-            </div>
+            </motion.div>
 
             {/* Hero Architectural Photograph */}
-            <div className="lg:col-span-6">
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={HERO_ITEM_TRANSITION(0.05)}
+              className="lg:col-span-6"
+            >
               <figure className="h-full flex flex-col">
                 <div className="relative w-full aspect-[16/10] lg:aspect-auto lg:flex-1 rounded-md overflow-hidden border border-[#DDD9D0] bg-[#E8E4DC]">
                   {!heroImgFailed ? (
@@ -196,11 +223,16 @@ export function SafetyPortal({
                   <span className="font-mono tabular-nums">12.7305° N, 77.7094° E</span>
                 </figcaption>
               </figure>
-            </div>
+            </motion.div>
           </div>
 
           {/* Full-Width Operational Metrics Strip (Clean Unboxed Hairline Grid) */}
-          <div className="mt-14 pt-8 border-t border-[#DDD9D0] grid grid-cols-2 md:grid-cols-4 gap-8">
+          <motion.div
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={HERO_ITEM_TRANSITION(0.09)}
+            className="mt-14 pt-8 border-t border-[#DDD9D0] grid grid-cols-2 md:grid-cols-4 gap-8"
+          >
             <div>
               <div
                 className="text-3xl font-semibold text-[#14171A] font-mono tabular-nums"
@@ -233,7 +265,7 @@ export function SafetyPortal({
               </div>
               <div className="text-sm text-[#525862] mt-1">Target QRF response window</div>
             </div>
-          </div>
+          </motion.div>
         </section>
 
         {/* Section 1: How Dual-Interface Response Works */}
@@ -373,7 +405,7 @@ export function SafetyPortal({
                 return (
                   <div
                     key={bId}
-                    className="py-6 grid grid-cols-1 lg:grid-cols-12 gap-4 items-center"
+                    className="py-6 -mx-3 px-3 rounded-md grid grid-cols-1 lg:grid-cols-12 gap-4 items-center transition-colors duration-150 hover:bg-white/75"
                   >
                     <div className="lg:col-span-5">
                       <h3

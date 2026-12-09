@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { PANEL_TRANSITION, TAB_INDICATOR_SPRING } from '../motion/transitions';
 import {
   Activity,
   ArrowLeft,
@@ -509,52 +511,84 @@ export function ClientEmergencyPortal({
 
       {/* Main Content */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-5 sm:py-9">
-        {!activeAlertBeacon ? (
-          /* ENTRY VIEW: Clean Toggle between Instant Corner QR Scan (default) & Camera-Free Manual Location */
-          <div className="space-y-5">
-            {/* Segmented Mode Switcher */}
-            <div
-              role="tablist"
-              aria-label="Emergency reporting method"
-              className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto p-1 rounded-lg bg-[#EAE6DE] border border-[#DDD9D0]"
+        <AnimatePresence mode="wait" initial={false}>
+          {!activeAlertBeacon ? (
+            /* ENTRY VIEW: Clean Toggle between Instant Corner QR Scan (default) & Camera-Free Manual Location */
+            <motion.div
+              key="client-entry-shell"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={PANEL_TRANSITION}
+              className="space-y-5"
             >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={entryTab === 'qr'}
-                data-testid="tab-qr-scan"
-                onClick={() => setEntryTab('qr')}
-                className={`min-h-[44px] px-2.5 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap cursor-pointer ${
-                  entryTab === 'qr'
-                    ? 'bg-white text-[#14171A] shadow-xs'
-                    : 'text-[#525862] hover:text-[#14171A]'
-                }`}
+              {/* Segmented Mode Switcher with Physical Sliding Indicator */}
+              <div
+                role="tablist"
+                aria-label="Emergency reporting method"
+                className="grid grid-cols-2 w-full sm:inline-flex sm:w-auto p-1 rounded-lg bg-[#EAE6DE] border border-[#DDD9D0]"
               >
-                <ScanLine className="w-4 h-4 text-[#B91C1C] shrink-0" aria-hidden="true" />
-                <span className="sm:hidden">Scan QR</span>
-                <span className="hidden sm:inline">Scan Corner QR (Auto-Ping)</span>
-              </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={entryTab === 'qr'}
+                  data-testid="tab-qr-scan"
+                  onClick={() => setEntryTab('qr')}
+                  className={`relative min-h-[44px] px-2.5 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer ${
+                    entryTab === 'qr'
+                      ? 'text-[#14171A]'
+                      : 'text-[#525862] hover:text-[#14171A]'
+                  }`}
+                >
+                  {entryTab === 'qr' && (
+                    <motion.span
+                      layoutId="client-entry-tab-pill"
+                      transition={TAB_INDICATOR_SPRING}
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <ScanLine className="relative z-10 w-4 h-4 text-[#B91C1C] shrink-0" aria-hidden="true" />
+                  <span className="relative z-10 sm:hidden">Scan QR</span>
+                  <span className="relative z-10 hidden sm:inline">Scan Corner QR (Auto-Ping)</span>
+                </button>
 
-              <button
-                type="button"
-                role="tab"
-                aria-selected={entryTab === 'manual'}
-                data-testid="tab-manual-location"
-                onClick={() => setEntryTab('manual')}
-                className={`min-h-[44px] px-2.5 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap cursor-pointer ${
-                  entryTab === 'manual'
-                    ? 'bg-white text-[#14171A] shadow-xs'
-                    : 'text-[#525862] hover:text-[#14171A]'
-                }`}
-              >
-                <MapPin className="w-4 h-4 text-[#525862] shrink-0" aria-hidden="true" />
-                <span>Manual Location</span>
-              </button>
-            </div>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={entryTab === 'manual'}
+                  data-testid="tab-manual-location"
+                  onClick={() => setEntryTab('manual')}
+                  className={`relative min-h-[44px] px-2.5 sm:px-4 py-2 rounded-md text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap cursor-pointer ${
+                    entryTab === 'manual'
+                      ? 'text-[#14171A]'
+                      : 'text-[#525862] hover:text-[#14171A]'
+                  }`}
+                >
+                  {entryTab === 'manual' && (
+                    <motion.span
+                      layoutId="client-entry-tab-pill"
+                      transition={TAB_INDICATOR_SPRING}
+                      className="absolute inset-0 rounded-md bg-white shadow-xs"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <MapPin className="relative z-10 w-4 h-4 text-[#525862] shrink-0" aria-hidden="true" />
+                  <span className="relative z-10">Manual Location</span>
+                </button>
+              </div>
 
-            {entryTab === 'qr' ? (
-              /* TAB 1: Live Camera QR Scanner (Instant Auto-Ping) */
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+              <AnimatePresence mode="wait" initial={false}>
+                {entryTab === 'qr' ? (
+                  /* TAB 1: Live Camera QR Scanner (Instant Auto-Ping) */
+                  <motion.div
+                    key="client-tab-qr"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={PANEL_TRANSITION}
+                    className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start"
+                  >
                 <section className="lg:col-span-7 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-4">
                   <div className="space-y-1">
                     <h1
@@ -631,20 +665,25 @@ export function ClientEmergencyPortal({
 
                     <a
                       href="tel:+918046199000"
-                      className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] transition-colors"
+                      className="btn-tactile w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A]"
                     >
                       <Phone className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Call Campus Security Desk Directly</span>
                     </a>
                   </div>
                 </aside>
-              </div>
-            ) : (
-              /* TAB 2: Camera-Free Manual Location & One-Tap SOS Form */
-              <div
-                className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start"
-                data-testid="manual-sos-form"
-              >
+                  </motion.div>
+                ) : (
+                  /* TAB 2: Camera-Free Manual Location & One-Tap SOS Form */
+                  <motion.div
+                    key="client-tab-manual"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={PANEL_TRANSITION}
+                    className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start"
+                    data-testid="manual-sos-form"
+                  >
                 {/* Left Column: Manual Building / Floor / Corner Selector + Live 2D Schematic */}
                 <section className="lg:col-span-5 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-5">
                   <div className="space-y-1">
@@ -835,12 +874,20 @@ export function ClientEmergencyPortal({
                     </p>
                   </div>
                 </section>
-              </div>
-            )}
-          </div>
-        ) : (
-          /* ACTIVE TRACKER VIEW: Auto-Pinged from QR OR Submitted Manually */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </motion.div>
+          ) : (
+            /* ACTIVE TRACKER VIEW: Auto-Pinged from QR OR Submitted Manually */
+            <motion.div
+              key={`client-tracker-${activeAlertBeacon.id}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={PANEL_TRANSITION}
+              className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start"
+            >
             {/* Left Column (5 cols): Verified Location + Zero-3D 2D Corner Schematic */}
             <section className="lg:col-span-5 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-5">
               <div className="space-y-1.5">
@@ -1096,7 +1143,7 @@ export function ClientEmergencyPortal({
 
                       <a
                         href="tel:+918046199000"
-                        className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap"
+                        className="btn-tactile min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap"
                       >
                         <Phone className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Call Security Desk</span>
@@ -1114,8 +1161,9 @@ export function ClientEmergencyPortal({
                 </div>
               )}
             </section>
-          </div>
-        )}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </main>
     </div>
   );

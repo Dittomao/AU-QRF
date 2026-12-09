@@ -3,6 +3,7 @@ import {
   type EmergencyPing,
   type EmergencyPingStatus,
 } from '../campus/qrDispatch';
+import { getQrfAuthHeaders } from './qrfAuthClient';
 
 const PINGS_STORAGE_KEY = 'alliance_qrf_emergency_pings_v2';
 const QRF_CHANNEL_NAME = 'alliance_qrf_emergency_channel_v2';
@@ -174,7 +175,10 @@ export async function updateEmergencyStatus(
   try {
     const res = await fetch(`/api/emergencies/${encodeURIComponent(pingId)}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...getQrfAuthHeaders(),
+      },
       body: JSON.stringify({ status }),
     });
     if (res.ok) {
@@ -257,7 +261,10 @@ export async function clearResolvedEmergencies(): Promise<void> {
   broadcastLocal(nextLocal);
 
   try {
-    await fetch('/api/emergencies/resolved', { method: 'DELETE' });
+    await fetch('/api/emergencies/resolved', {
+      method: 'DELETE',
+      headers: getQrfAuthHeaders(),
+    });
   } catch {
     // Local already cleared
   }

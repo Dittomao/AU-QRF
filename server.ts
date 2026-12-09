@@ -10,6 +10,14 @@ import {
   ScanCommand,
   UpdateCommand,
 } from '@aws-sdk/lib-dynamodb';
+import {
+  LoginRateLimiter,
+  createQrfSession,
+  extractBearerToken,
+  revokeQrfToken,
+  verifyQrfCredentials,
+  verifyQrfToken,
+} from './server/qrfAuth';
 
 interface StoredEmergencyPing {
   pingId: string;
@@ -295,12 +303,72 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: '32kb' }));
 
+  const loginLimiter = new LoginRateLimiter(10, 5 * 60 * 1000);
+
+  function getClientKey(req: express.Request): string {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string' && forwarded.length > 0) {
+      return forwarded.split(',')[0].trim();
+    }
+    return req.socket.remoteAddress || 'unknown';
+  }
+
+  function getVerifiedQrfSession(req: express.Request) {
+    const token = extractBearerToken(req.headers.authorization);
+    return verifyQrfToken(token);
+  }
+
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
       backend: ddbDocClient ? 'aws-dynamodb' : 'memory',
       region: ddbDocClient ? awsRegion : undefined,
     });
+  });
+
+  app.post('/api/qrf/login', (req, res) => {
+    const clientKey = getClientKey(req);
+    if (loginLimiter.isBlocked(clientKey)) {
+      res.status(429).json({
+        error: 'Too many failed login attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const username = typeof body.username === 'string' ? body.username : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+
+    if (!verifyQrfCredentials(username, password)) {
+      loginLimiter.recordFailure(clientKey);
+      res.status(401).json({ error: 'Invalid QRF username or password.' });
+      return;
+    }
+
+    loginLimiter.reset(clientKey);
+    const session = createQrfSession(username.trim());
+    res.status(200).json(session);
+  });
+
+  app.get('/api/qrf/session', (req, res) => {
+    const claims = getVerifiedQrfSession(req);
+    if (!claims) {
+      res.status(401).json({ authenticated: false });
+      return;
+    }
+    res.json({
+      authenticated: true,
+      username: claims.username,
+      expiresAtIso: new Date(claims.exp).toISOString(),
+    });
+  });
+
+  app.post('/api/qrf/logout', (req, res) => {
+    const token = extractBearerToken(req.headers.authorization);
+    if (token) {
+      revokeQrfToken(token);
+    }
+    res.json({ ok: true });
   });
 
   app.get('/api/emergencies', async (_req, res) => {
@@ -366,6 +434,15 @@ async function startServer() {
       return;
     }
 
+    // Dispatching or resolving an emergency is a privileged QRF officer action;
+    // students on Client SOS may still update category/note or cancel their own alert.
+    if (status === 'dispatched' || status === 'resolved') {
+      if (!getVerifiedQrfSession(req)) {
+        res.status(401).json({ error: 'QRF officer sign-in required for dispatch actions.' });
+        return;
+      }
+    }
+
     const updated = await patchPing(pingId, { status, category, note });
     if (!updated) {
       res.status(404).json({ error: 'Emergency ping not found' });
@@ -375,7 +452,11 @@ async function startServer() {
     res.json({ ping: updated });
   });
 
-  app.delete('/api/emergencies/resolved', async (_req, res) => {
+  app.delete('/api/emergencies/resolved', async (req, res) => {
+    if (!getVerifiedQrfSession(req)) {
+      res.status(401).json({ error: 'QRF officer sign-in required to clear resolved alerts.' });
+      return;
+    }
     await clearResolvedPings();
     await broadcastCurrentFeed();
     res.json({ ok: true });

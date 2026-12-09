@@ -15,6 +15,38 @@ body,
   padding: 0;
   font-family: var(--font-sans);
   scroll-behavior: smooth;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Crisp, tactile architectural micro-interactions for every button (excludes 3D projected DOM markers) */
+button:not(:disabled):not([data-projected-marker]) {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+button:not(:disabled):not([data-projected-marker]):active {
+  transform: scale(0.984);
+}
+
+a.btn-tactile {
+  transition-property: background-color, border-color, color, box-shadow, transform, opacity;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+a.btn-tactile:active {
+  transform: scale(0.984);
+}
+
+/* Crisp focus & hover feedback for inputs and selects */
+input,
+select,
+textarea {
+  transition-property: background-color, border-color, box-shadow;
+  transition-duration: 140ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Custom subtle horizontal scrollbar for 3D landmark strip */
@@ -35,5 +67,9 @@ body,
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
+  }
+  button:not(:disabled):not([data-projected-marker]):active,
+  a.btn-tactile:active {
+    transform: none;
   }
 }
