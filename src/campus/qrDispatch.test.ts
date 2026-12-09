@@ -70,15 +70,27 @@ test('QRF route solver produces valid multi-waypoint path, distance, and increas
   assert.equal(formatEta(45), '45s');
 });
 
-test('QR deep-link builder and URL parser round-trip cleanly and reject invalid IDs', () => {
+test('QR deep-link builder and URL/payload parser round-trip cleanly and reject invalid IDs', async () => {
+  const { parseScannedQrPayload } = await import('./qrDispatch');
   const url = buildBeaconScanUrl('ADM-2F-N', 'https://campus.alliance.edu.in/');
-  assert.equal(url, 'https://campus.alliance.edu.in/?qr=ADM-2F-N');
+  assert.equal(
+    url,
+    'https://campus.alliance.edu.in/?qr=ADM-2F-N&b=admin-block&f=2F&c=N',
+  );
 
   const parsed = parseEmergencyQrParam('?qr=adm-2f-n');
   assert.ok(parsed);
   assert.equal(parsed.id, 'ADM-2F-N');
   assert.equal(parsed.buildingId, 'admin-block');
   assert.equal(parsed.floorIndex, 2);
+
+  // Scanned QR payload decoder handles full URLs, query strings, raw IDs, and JSON
+  assert.equal(parseScannedQrPayload(url)?.id, 'ADM-2F-N');
+  assert.equal(parseScannedQrPayload('eng-3f-nw')?.id, 'ENG-3F-NW');
+  assert.equal(parseScannedQrPayload('?qr=LIB-1F-SE')?.id, 'LIB-1F-SE');
+  assert.equal(parseScannedQrPayload('{"qr":"CRK-G-NE"}')?.id, 'CRK-G-NE');
+  assert.equal(parseScannedQrPayload('https://example.com/?foo=bar'), null);
+  assert.equal(parseScannedQrPayload('NOT-A-BEACON'), null);
 
   assert.equal(parseEmergencyQrParam('?qr=UNKNOWN-99'), null);
   assert.equal(parseEmergencyQrParam(''), null);

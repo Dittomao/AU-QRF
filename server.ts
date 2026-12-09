@@ -123,7 +123,11 @@ async function savePing(ping: StoredEmergencyPing): Promise<'aws-dynamodb' | 'me
 
 async function patchPing(
   pingId: string,
-  updates: { status?: StoredEmergencyPing['status']; note?: string },
+  updates: {
+    status?: StoredEmergencyPing['status'];
+    note?: string;
+    category?: StoredEmergencyPing['category'];
+  },
 ): Promise<StoredEmergencyPing | null> {
   const { pings } = await listPings();
   const existing = pings.find((p) => p.pingId === pingId);
@@ -142,11 +146,14 @@ async function patchPing(
     typeof updates.note === 'string' && !isTerminal
       ? updates.note.trim().slice(0, 280)
       : existing.note;
+  const nextCategory =
+    updates.category && !isTerminal ? updates.category : existing.category;
 
   const updated: StoredEmergencyPing = {
     ...existing,
     status: nextStatus,
     note: nextNote,
+    category: nextCategory,
     updatedAtIso: nowIso,
     dispatchedAtIso:
       nextStatus === 'dispatched' && !existing.dispatchedAtIso
@@ -165,15 +172,17 @@ async function patchPing(
           TableName: awsTable,
           Key: { pingId },
           UpdateExpression:
-            'SET #status = :status, #note = :note, updatedAtIso = :updatedAtIso' +
+            'SET #status = :status, #note = :note, #category = :category, updatedAtIso = :updatedAtIso' +
             (updated.dispatchedAtIso ? ', dispatchedAtIso = :dispatchedAtIso' : ''),
           ExpressionAttributeNames: {
             '#status': 'status',
             '#note': 'note',
+            '#category': 'category',
           },
           ExpressionAttributeValues: {
             ':status': updated.status,
             ':note': updated.note,
+            ':category': updated.category,
             ':updatedAtIso': updated.updatedAtIso,
             ...(updated.dispatchedAtIso ? { ':dispatchedAtIso': updated.dispatchedAtIso } : {}),
           },
@@ -346,14 +355,18 @@ async function startServer() {
       typeof body.status === 'string' && VALID_STATUSES.has(body.status)
         ? (body.status as StoredEmergencyPing['status'])
         : undefined;
+    const category =
+      typeof body.category === 'string' && VALID_CATEGORIES.has(body.category)
+        ? (body.category as StoredEmergencyPing['category'])
+        : undefined;
     const note = typeof body.note === 'string' ? body.note.slice(0, 280) : undefined;
 
-    if (!status && note === undefined) {
+    if (!status && !category && note === undefined) {
       res.status(400).json({ error: 'No valid update fields supplied' });
       return;
     }
 
-    const updated = await patchPing(pingId, { status, note });
+    const updated = await patchPing(pingId, { status, category, note });
     if (!updated) {
       res.status(404).json({ error: 'Emergency ping not found' });
       return;

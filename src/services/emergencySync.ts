@@ -219,6 +219,37 @@ export async function updateEmergencyNote(
   return updatedLocal;
 }
 
+export async function updateEmergencyCategory(
+  pingId: string,
+  category: EmergencyPing['category'],
+): Promise<EmergencyPing | null> {
+  const local = loadLocalPings();
+  let updatedLocal: EmergencyPing | null = null;
+  const nextLocal = local.map((p) => {
+    if (p.pingId === pingId && p.status !== 'resolved' && p.status !== 'cancelled') {
+      updatedLocal = { ...p, category, updatedAtIso: new Date().toISOString() };
+      return updatedLocal;
+    }
+    return p;
+  });
+  broadcastLocal(nextLocal);
+
+  try {
+    const res = await fetch(`/api/emergencies/${encodeURIComponent(pingId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category }),
+    });
+    if (res.ok) {
+      const data = (await res.json()) as { ping?: EmergencyPing };
+      if (data.ping) return data.ping;
+    }
+  } catch {
+    // Keep optimistic local state
+  }
+  return updatedLocal;
+}
+
 export async function clearResolvedEmergencies(): Promise<void> {
   const nextLocal = loadLocalPings().filter(
     (p) => p.status !== 'resolved' && p.status !== 'cancelled',

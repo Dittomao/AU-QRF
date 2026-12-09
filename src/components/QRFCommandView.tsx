@@ -438,9 +438,7 @@ export function QRFCommandView({
         onDispatchPing={onDispatchPing}
         onResolvePing={onResolvePing}
         onBackToPortal={onBackToPortal}
-        onOpenClientSos={() =>
-          onOpenClientSos(activeEmergencyBeacon?.id ?? 'ENG-3F-NW')
-        }
+        onOpenClientSos={() => onOpenClientSos()}
         registerLabelRef={registerLabelRef}
         registerQrBeaconRef={registerQrBeaconRef}
         registerCompassRef={registerCompassRef}

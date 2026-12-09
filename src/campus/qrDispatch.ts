@@ -688,10 +688,20 @@ export function formatEta(seconds: number): string {
   return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`;
 }
 
-/** Build a scannable URL that deep-links directly into the emergency dissection for this QR beacon */
+/** Build a scannable URL encoding full building, floor, and corner details for instant auto-ping */
 export function buildBeaconScanUrl(beaconId: string, baseUrl: string): string {
   const cleanBase = baseUrl.split('?')[0].split('#')[0];
-  return `${cleanBase}?qr=${encodeURIComponent(beaconId)}`;
+  const beacon = getQRBeaconById(beaconId);
+  if (!beacon) {
+    return `${cleanBase}?qr=${encodeURIComponent(beaconId)}`;
+  }
+  const params = new URLSearchParams({
+    qr: beacon.id,
+    b: beacon.buildingId,
+    f: beacon.floorCode,
+    c: beacon.sideCode,
+  });
+  return `${cleanBase}?${params.toString()}`;
 }
 
 /** Parse `?qr=ENG-2F-NE` or `?emergencyQr=ENG-2F-NE` from a query string */
@@ -704,6 +714,62 @@ export function parseEmergencyQrParam(search: string): QRBeacon | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Decode any scanned QR code payload into a verified campus QRBeacon.
+ * Supports:
+ * - Full URLs (`https://host/?qr=ENG-3F-NW&b=learning-centre-2&f=3F&c=NW`)
+ * - Relative query strings (`?qr=ENG-3F-NW`)
+ * - Raw beacon codes (`ENG-3F-NW`, case-insensitive)
+ * - JSON payloads (`{"qr":"ENG-3F-NW"}` or `{"beaconId":"ENG-3F-NW"}`)
+ */
+export function parseScannedQrPayload(rawText: string): QRBeacon | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+
+  // 1. Direct beacon ID (e.g. ENG-3F-NW)
+  const direct = getQRBeaconById(trimmed.toUpperCase());
+  if (direct) return direct;
+
+  // 2. Full URL or query string containing ?qr=...
+  try {
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      const parsed = new URL(trimmed);
+      const fromQuery = parseEmergencyQrParam(parsed.search);
+      if (fromQuery) return fromQuery;
+    } else if (trimmed.includes('qr=') || trimmed.includes('emergencyQr=')) {
+      const qIdx = trimmed.indexOf('?');
+      const searchPart = qIdx >= 0 ? trimmed.slice(qIdx) : `?${trimmed}`;
+      const fromQuery = parseEmergencyQrParam(searchPart);
+      if (fromQuery) return fromQuery;
+    }
+  } catch {
+    // Fall through to JSON / token matching
+  }
+
+  // 3. JSON payload
+  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+    try {
+      const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      const candidate =
+        typeof obj.qr === 'string'
+          ? obj.qr
+          : typeof obj.beaconId === 'string'
+            ? obj.beaconId
+            : typeof obj.id === 'string'
+              ? obj.id
+              : null;
+      if (candidate) {
+        const resolved = getQRBeaconById(candidate.trim().toUpperCase());
+        if (resolved) return resolved;
+      }
+    } catch {
+      // Ignore invalid JSON
+    }
+  }
+
+  return null;
 }
 
 export type AppViewMode = 'portal' | 'client' | 'qrf';

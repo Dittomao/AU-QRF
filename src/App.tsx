@@ -7,13 +7,11 @@ import {
   transitionPingStatus,
   type AppViewMode,
   type DissectableBuildingId,
+  type EmergencyCategory,
   type EmergencyPing,
   type QRBeacon,
 } from './campus/qrDispatch';
-import {
-  ClientEmergencyPortal,
-  resolveDefaultClientBeacon,
-} from './components/ClientEmergencyPortal';
+import { ClientEmergencyPortal } from './components/ClientEmergencyPortal';
 import { QRCodeModal, type QRFModalTab } from './components/QRCodeModal';
 import { QRFCommandView } from './components/QRFCommandView';
 import { SafetyPortal } from './components/SafetyPortal';
@@ -23,6 +21,7 @@ import {
   loadLocalPings,
   submitEmergency,
   subscribeEmergencies,
+  updateEmergencyCategory,
   updateEmergencyNote,
   updateEmergencyStatus,
 } from './services/emergencySync';
@@ -210,6 +209,16 @@ export default function App() {
     await updateEmergencyNote(pingId, note);
   }, []);
 
+  const handleUpdateCategory = useCallback(
+    async (pingId: string, category: EmergencyCategory) => {
+      setPings((prev) =>
+        prev.map((p) => (p.pingId === pingId ? { ...p, category } : p)),
+      );
+      await updateEmergencyCategory(pingId, category);
+    },
+    [],
+  );
+
   const handleClearResolved = useCallback(() => {
     setPings((prev) =>
       prev.filter((p) => p.status !== 'resolved' && p.status !== 'cancelled'),
@@ -236,8 +245,6 @@ export default function App() {
     [navigate, route.view],
   );
 
-  const clientBeacon = resolveDefaultClientBeacon(route.qrBeacon);
-
   return (
     <div data-app-view={route.view}>
       {route.view === 'portal' && (
@@ -246,8 +253,8 @@ export default function App() {
           onOpenQrfCommand={(buildingId) => navigate('qrf', { buildingId })}
           onOpenClientSos={(beaconId) =>
             navigate('client', {
-              beaconId: beaconId ?? 'ENG-3F-NW',
-              isQrScannedEntry: false,
+              beaconId: beaconId ?? null,
+              isQrScannedEntry: Boolean(beaconId),
             })
           }
           onOpenQrPlacards={(bId, fIdx) => handleOpenModal('qr-codes', bId, fIdx)}
@@ -256,18 +263,26 @@ export default function App() {
 
       {route.view === 'client' && (
         <ClientEmergencyPortal
-          initialBeacon={clientBeacon}
+          scannedBeacon={route.qrBeacon}
           isQrScannedEntry={route.isQrScannedEntry}
           pings={pings}
           onSubmitEmergency={handleSubmitEmergency}
+          onUpdateCategory={handleUpdateCategory}
           onUpdateNote={handleUpdateNote}
           onCancelPing={handleCancelPing}
-          onChangeBeacon={(beacon) =>
+          onBeaconScanned={(beacon) =>
             navigate('client', {
               beaconId: beacon.id,
-              isQrScannedEntry: route.isQrScannedEntry,
+              isQrScannedEntry: true,
             })
           }
+          onScanAnother={() =>
+            navigate('client', {
+              beaconId: null,
+              isQrScannedEntry: false,
+            })
+          }
+          onOpenQrPlacards={() => handleOpenModal('qr-codes', 'learning-centre-2', 3)}
           onBackToPortal={() => navigate('portal')}
           onOpenQrfDemo={(buildingId) => navigate('qrf', { buildingId })}
         />
@@ -288,8 +303,8 @@ export default function App() {
           onBackToPortal={() => navigate('portal')}
           onOpenClientSos={(beaconId) =>
             navigate('client', {
-              beaconId: beaconId ?? 'ENG-3F-NW',
-              isQrScannedEntry: false,
+              beaconId: beaconId ?? null,
+              isQrScannedEntry: Boolean(beaconId),
             })
           }
           focusRequestBeacon={focusRequestBeacon}

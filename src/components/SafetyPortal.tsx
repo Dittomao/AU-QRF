@@ -80,10 +80,10 @@ export function SafetyPortal({
             </button>
             <button
               type="button"
-              onClick={() => onOpenClientSos('ENG-3F-NW')}
+              onClick={() => onOpenClientSos()}
               className="hover:text-[#14171A] underline-offset-4 hover:underline transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Client SOS
+              Scan QR (SOS)
             </button>
           </nav>
 
@@ -139,19 +139,19 @@ export function SafetyPortal({
                 </h1>
 
                 <p className="text-base sm:text-[17px] text-[#3F454E] leading-relaxed max-w-[54ch]">
-                  Students and staff never wait for a 3D map to load. Scanning a corridor plaque
-                  opens a focused mobile SOS screen locked to their exact floor and stairwell, while
-                  Main Gate QRF dispatches from a live 3D architectural cutaway.
+                  Students and staff never type their location or wait for a 3D map to load.
+                  Scanning any corridor corner QR placard decodes the exact building, floor, and
+                  stairwell and automatically pings Main Gate QRF immediately.
                 </p>
               </div>
 
               <div className="pt-8 mt-8 border-t border-[#DDD9D0] flex flex-wrap items-center gap-4">
                 <button
                   type="button"
-                  onClick={() => onOpenClientSos('ENG-3F-NW')}
+                  onClick={() => onOpenClientSos()}
                   className="inline-flex items-center gap-2 px-5 py-3 text-sm font-semibold text-white bg-[#B91C1C] hover:bg-[#991B1B] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C]"
                 >
-                  <span>Try Client SOS (Eng. 3F NW)</span>
+                  <span>Scan Corner QR (SOS)</span>
                   <ArrowUpRight className="w-4 h-4" aria-hidden="true" />
                 </button>
 
@@ -284,12 +284,12 @@ export function SafetyPortal({
                         className="text-lg font-semibold text-[#14171A]"
                         style={{ fontFamily: 'var(--font-display)' }}
                       >
-                        Pick emergency type and send one-tap SOS
+                        QRF is pinged automatically — refine details live
                       </h3>
                       <p className="text-[15px] text-[#4B515B] leading-relaxed">
-                        Choose Medical, Security, Fire / Hazard, or Personal Safety, optionally add
-                        a room detail, and submit. Your phone switches into a calm live ETA tracker
-                        that updates the moment QRF dispatches.
+                        The instant the QR decodes, an alert is dispatched to QRF HQ with zero extra
+                        taps. Your phone opens a calm live ETA tracker where you can optionally tag
+                        Medical, Security, or Fire or add a room note.
                       </p>
                     </div>
                   </div>
@@ -451,10 +451,10 @@ export function SafetyPortal({
           <div className="flex items-center gap-6">
             <button
               type="button"
-              onClick={() => onOpenClientSos('ENG-3F-NW')}
+              onClick={() => onOpenClientSos()}
               className="hover:text-[#14171A] transition-colors whitespace-nowrap cursor-pointer"
             >
-              Client Emergency SOS
+              Scan Corner QR (SOS)
             </button>
             <button
               type="button"

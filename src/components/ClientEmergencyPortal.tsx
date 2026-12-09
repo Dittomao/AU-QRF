@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
@@ -6,13 +6,13 @@ import {
   Flame,
   MapPin,
   Phone,
+  QrCode,
+  ScanLine,
   Shield,
   ShieldAlert,
   UserCheck,
 } from 'lucide-react';
 import {
-  DISSECTABLE_BUILDINGS,
-  DISSECTABLE_BUILDING_IDS,
   EMERGENCY_CATEGORIES,
   computeQRFRoute,
   createEmergencyPing,
@@ -20,36 +20,88 @@ import {
   getBeaconsForFloor,
   getCornerFloorPlanCoords,
   getEmergencyCategoryMeta,
-  getQRBeaconById,
   type DissectableBuildingId,
   type EmergencyCategory,
   type EmergencyPing,
   type QRBeacon,
 } from '../campus/qrDispatch';
+import { QrCameraScanner } from './QrCameraScanner';
+
+const SESSION_AUTOPING_KEY = 'alliance_qrf_autoping_session_v1';
+
+interface SessionAutoPingRecord {
+  beaconId: string;
+  pingId: string;
+  sentAtMs: number;
+}
+
+function readSessionAutoPing(beaconId: string): string | null {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_AUTOPING_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionAutoPingRecord;
+    if (
+      parsed &&
+      parsed.beaconId === beaconId &&
+      typeof parsed.pingId === 'string' &&
+      Date.now() - Number(parsed.sentAtMs || 0) < 10 * 60 * 1000
+    ) {
+      return parsed.pingId;
+    }
+  } catch {
+    // Ignore sessionStorage read issues
+  }
+  return null;
+}
+
+function writeSessionAutoPing(beaconId: string, pingId: string) {
+  try {
+    const record: SessionAutoPingRecord = {
+      beaconId,
+      pingId,
+      sentAtMs: Date.now(),
+    };
+    window.sessionStorage.setItem(SESSION_AUTOPING_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore sessionStorage write issues
+  }
+}
+
+function clearSessionAutoPing() {
+  try {
+    window.sessionStorage.removeItem(SESSION_AUTOPING_KEY);
+  } catch {
+    // Ignore sessionStorage clear issues
+  }
+}
 
 export interface ClientEmergencyPortalProps {
-  initialBeacon: QRBeacon;
+  /** Verified corner decoded from a scanned QR code (`?qr=...`), or null to open live QR scanner */
+  scannedBeacon: QRBeacon | null;
   /** True when user arrived directly from scanning a QR code URL (?qr=...) */
   isQrScannedEntry: boolean;
   pings: EmergencyPing[];
   onSubmitEmergency: (ping: EmergencyPing) => Promise<void>;
+  onUpdateCategory: (pingId: string, category: EmergencyCategory) => Promise<void>;
   onUpdateNote: (pingId: string, note: string) => Promise<void>;
   onCancelPing: (pingId: string) => Promise<void>;
-  onChangeBeacon: (beacon: QRBeacon) => void;
+  onBeaconScanned: (beacon: QRBeacon) => void;
+  onScanAnother: () => void;
+  onOpenQrPlacards: () => void;
   onBackToPortal: () => void;
-  onOpenQrfDemo: (buildingId: DissectableBuildingId) => void;
+  onOpenQrfDemo: (buildingId?: DissectableBuildingId) => void;
 }
 
 function CategoryIcon({ category }: { category: EmergencyCategory }) {
   switch (category) {
     case 'medical':
-      return <Activity className="w-5 h-5" aria-hidden="true" />;
+      return <Activity className="w-4 h-4" aria-hidden="true" />;
     case 'security':
-      return <ShieldAlert className="w-5 h-5" aria-hidden="true" />;
+      return <ShieldAlert className="w-4 h-4" aria-hidden="true" />;
     case 'fire':
-      return <Flame className="w-5 h-5" aria-hidden="true" />;
+      return <Flame className="w-4 h-4" aria-hidden="true" />;
     case 'safety':
-      return <UserCheck className="w-5 h-5" aria-hidden="true" />;
+      return <UserCheck className="w-4 h-4" aria-hidden="true" />;
   }
 }
 
@@ -88,7 +140,7 @@ function FloorCornerSchematic({ beacon }: { beacon: QRBeacon }) {
     <div className="bg-[#F7F6F3] border border-[#DDD9D0] rounded-md p-3.5 sm:p-4">
       <div className="flex items-center justify-between gap-2 text-xs text-[#525862] mb-2.5">
         <span className="font-medium text-[#B91C1C]">
-          You are here · {beacon.sideCode} corner
+          Scanned location · {beacon.sideCode} corner
         </span>
         <span className="font-mono tabular-nums">N ↑</span>
       </div>
@@ -228,37 +280,84 @@ function FloorCornerSchematic({ beacon }: { beacon: QRBeacon }) {
 }
 
 export function ClientEmergencyPortal({
-  initialBeacon,
+  scannedBeacon,
   isQrScannedEntry,
   pings,
   onSubmitEmergency,
+  onUpdateCategory,
   onUpdateNote,
   onCancelPing,
-  onChangeBeacon,
+  onBeaconScanned,
+  onScanAnother,
+  onOpenQrPlacards,
   onBackToPortal,
   onOpenQrfDemo,
 }: ClientEmergencyPortalProps) {
-  const [selectedCategory, setSelectedCategory] = useState<EmergencyCategory>('medical');
-  const [noteInput, setNoteInput] = useState('');
-  const [submitting, setSubmitting] = useState(false);
   const [trackedPingId, setTrackedPingId] = useState<string | null>(null);
+  const [optimisticPing, setOptimisticPing] = useState<EmergencyPing | null>(null);
   const [editNoteDraft, setEditNoteDraft] = useState('');
   const [noteSavedToast, setNoteSavedToast] = useState(false);
-  const [showLocationPicker, setShowLocationPicker] = useState(!isQrScannedEntry);
+  const [categorySavedToast, setCategorySavedToast] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const autoPingFiredForBeaconRef = useRef<string | null>(null);
 
-  const route = useMemo(() => computeQRFRoute(initialBeacon), [initialBeacon]);
-  const buildingSpec = DISSECTABLE_BUILDINGS[initialBeacon.buildingId];
-  const floorBeacons = useMemo(
-    () => getBeaconsForFloor(initialBeacon.buildingId, initialBeacon.floorIndex),
-    [initialBeacon],
+  const route = useMemo(
+    () => (scannedBeacon ? computeQRFRoute(scannedBeacon) : null),
+    [scannedBeacon],
   );
 
-  // Locate the tracked ping in the live synced feed
-  const trackedPing = useMemo(
-    () => (trackedPingId ? pings.find((p) => p.pingId === trackedPingId) ?? null : null),
-    [pings, trackedPingId],
-  );
+  // Automatic instant QRF ping the moment a corner QR code is scanned or opened via ?qr=...
+  useEffect(() => {
+    if (!scannedBeacon) {
+      autoPingFiredForBeaconRef.current = null;
+      setTrackedPingId(null);
+      setOptimisticPing(null);
+      return;
+    }
+
+    if (autoPingFiredForBeaconRef.current === scannedBeacon.id) return;
+    autoPingFiredForBeaconRef.current = scannedBeacon.id;
+
+    // Re-attach to an active ping from this same tab session if the user refreshed
+    const sessionPingId = readSessionAutoPing(scannedBeacon.id);
+    if (sessionPingId) {
+      const stillActive = pings.find(
+        (p) =>
+          p.pingId === sessionPingId &&
+          p.status !== 'resolved' &&
+          p.status !== 'cancelled',
+      );
+      if (stillActive) {
+        setTrackedPingId(stillActive.pingId);
+        setOptimisticPing(stillActive);
+        setEditNoteDraft(stillActive.note);
+        return;
+      }
+    }
+
+    // Fire instant automatic SOS ping to QRF Command with full QR corner metadata
+    const autoPing = createEmergencyPing(
+      scannedBeacon,
+      isQrScannedEntry ? 'deep-link' : 'qr-scan',
+      `QR ${scannedBeacon.id} scanned at ${scannedBeacon.buildingName}, ${scannedBeacon.floorName} (${scannedBeacon.sideLabel}) — immediate QRF assistance requested`,
+      'safety',
+    );
+    writeSessionAutoPing(scannedBeacon.id, autoPing.pingId);
+    setTrackedPingId(autoPing.pingId);
+    setOptimisticPing(autoPing);
+    setEditNoteDraft('');
+    void onSubmitEmergency(autoPing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scannedBeacon?.id]);
+
+  // Prefer the live synced feed item once present; fall back to optimistic auto-ping immediately
+  const trackedPing = useMemo(() => {
+    if (!trackedPingId) return null;
+    const synced = pings.find((p) => p.pingId === trackedPingId);
+    if (synced) return synced;
+    if (optimisticPing && optimisticPing.pingId === trackedPingId) return optimisticPing;
+    return null;
+  }, [pings, trackedPingId, optimisticPing]);
 
   // Live 1-second ETA countdown tick once QRF is dispatched
   useEffect(() => {
@@ -268,7 +367,7 @@ export function ClientEmergencyPortal({
   }, [trackedPing]);
 
   const remainingEtaSeconds = useMemo(() => {
-    if (!trackedPing) return route.etaSeconds;
+    if (!trackedPing) return route?.etaSeconds ?? 90;
     if (trackedPing.status === 'resolved') return 0;
     if (trackedPing.status === 'dispatched') {
       const startMs = Date.parse(trackedPing.dispatchedAtIso ?? trackedPing.timestampIso);
@@ -278,62 +377,52 @@ export function ClientEmergencyPortal({
       }
     }
     return trackedPing.etaSeconds;
-  }, [trackedPing, route.etaSeconds, nowMs]);
+  }, [trackedPing, route?.etaSeconds, nowMs]);
 
-  const handleSendSos = async () => {
-    if (submitting) return;
-    setSubmitting(true);
-    try {
-      const catMeta = getEmergencyCategoryMeta(selectedCategory);
-      const finalNote =
-        noteInput.trim() || `${catMeta.label} reported at ${initialBeacon.sideLabel}`;
-      const newPing = createEmergencyPing(
-        initialBeacon,
-        isQrScannedEntry ? 'deep-link' : 'client-sos',
-        finalNote,
-        selectedCategory,
-      );
-      setTrackedPingId(newPing.pingId);
-      setEditNoteDraft(newPing.note);
-      await onSubmitEmergency(newPing);
-    } finally {
-      setSubmitting(false);
+  const handleSelectCategory = async (category: EmergencyCategory) => {
+    if (!trackedPing || trackedPing.status === 'resolved' || trackedPing.status === 'cancelled') {
+      return;
     }
+    setOptimisticPing((prev) => (prev ? { ...prev, category } : prev));
+    await onUpdateCategory(trackedPing.pingId, category);
+    setCategorySavedToast(true);
+    window.setTimeout(() => setCategorySavedToast(false), 2000);
   };
 
   const handleSaveNoteUpdate = async () => {
     if (!trackedPing || !editNoteDraft.trim()) return;
-    await onUpdateNote(trackedPing.pingId, editNoteDraft);
+    const trimmed = editNoteDraft.trim();
+    setOptimisticPing((prev) => (prev ? { ...prev, note: trimmed } : prev));
+    await onUpdateNote(trackedPing.pingId, trimmed);
     setNoteSavedToast(true);
     window.setTimeout(() => setNoteSavedToast(false), 2400);
   };
 
-  const handleSelectBuilding = (bId: DissectableBuildingId) => {
-    const spec = DISSECTABLE_BUILDINGS[bId];
-    const targetFloor = Math.min(initialBeacon.floorIndex, spec.floors.length - 1);
-    const nextBeacons = getBeaconsForFloor(bId, targetFloor);
-    if (nextBeacons[0]) onChangeBeacon(nextBeacons[0]);
+  const handleCancelActivePing = async () => {
+    if (!trackedPing) return;
+    clearSessionAutoPing();
+    setOptimisticPing((prev) => (prev ? { ...prev, status: 'cancelled' } : prev));
+    await onCancelPing(trackedPing.pingId);
   };
 
-  const handleSelectFloor = (fIdx: number) => {
-    const nextBeacons = getBeaconsForFloor(initialBeacon.buildingId, fIdx);
-    const sameCorner = nextBeacons.find((b) => b.sideCode === initialBeacon.sideCode);
-    if (sameCorner ?? nextBeacons[0]) {
-      onChangeBeacon(sameCorner ?? nextBeacons[0]);
-    }
+  const handleTriggerNewScan = () => {
+    clearSessionAutoPing();
+    autoPingFiredForBeaconRef.current = null;
+    setTrackedPingId(null);
+    setOptimisticPing(null);
+    onScanAnother();
   };
 
-  const activeCategoryMeta = getEmergencyCategoryMeta(
-    trackedPing?.category ?? selectedCategory,
-  );
+  const activeCategoryMeta = getEmergencyCategoryMeta(trackedPing?.category ?? 'safety');
 
   return (
     <div
       className="min-h-screen bg-[#F7F6F3] text-[#14171A] flex flex-col"
-      data-client-beacon={initialBeacon.id}
-      data-client-status={trackedPing?.status ?? 'ready'}
+      data-client-beacon={scannedBeacon?.id ?? ''}
+      data-client-mode={scannedBeacon ? 'auto-pinged' : 'scanner'}
+      data-client-status={trackedPing?.status ?? (scannedBeacon ? 'sending' : 'awaiting-qr')}
     >
-      {/* Compact 52px Mobile-Safe Top App Bar (<= 15% mobile sticky cap) */}
+      {/* Compact 52px Mobile-Safe Top App Bar */}
       <header className="sticky top-0 z-30 h-[52px] bg-white border-b border-[#DDD9D0]">
         <div className="max-w-5xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-4">
           <button
@@ -353,407 +442,377 @@ export function ClientEmergencyPortal({
           </span>
 
           <span className="font-mono text-xs sm:text-sm font-medium text-[#B91C1C] tabular-nums whitespace-nowrap shrink-0">
-            {initialBeacon.id}
+            {scannedBeacon ? scannedBeacon.id : 'QR SCAN'}
           </span>
         </div>
       </header>
 
-      {/* Main Content: Single column on mobile, balanced 12-col architectural split on desktop */}
+      {/* Main Content */}
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-          {/* Left Column (5 cols): Verified Scanned Location + Zero-3D 2D Corner Schematic */}
-          <section className="lg:col-span-5 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-5">
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs text-[#525862]">
-                <span className="inline-flex items-center gap-1.5 font-medium text-[#14171A]">
-                  <MapPin className="w-3.5 h-3.5 text-[#B91C1C]" aria-hidden="true" />
-                  <span>{isQrScannedEntry ? 'Verified QR Location' : 'Selected QR Corner'}</span>
-                </span>
+        {!scannedBeacon ? (
+          /* MODE A: Zero-Manual-Input Camera QR Scanner Screen */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+            <section className="lg:col-span-7 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-4">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B91C1C]">
+                  <ScanLine className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Instant QR-to-QRF Emergency Scanner</span>
+                </div>
+                <h1
+                  className="text-2xl font-semibold tracking-tight text-[#14171A]"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  Scan the nearest floor corner QR code
+                </h1>
+                <p className="text-sm text-[#525862]">
+                  No building or floor entry needed. Every wall placard encodes your exact building,
+                  floor, and corner and automatically pings QRF HQ the moment it scans.
+                </p>
+              </div>
+
+              <QrCameraScanner onScanBeacon={onBeaconScanned} />
+            </section>
+
+            <aside className="lg:col-span-5 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-5">
+              <div className="space-y-1">
+                <h2
+                  className="text-lg font-semibold text-[#14171A]"
+                  style={{ fontFamily: 'var(--font-display)' }}
+                >
+                  What happens when you scan
+                </h2>
+                <p className="text-xs text-[#525862]">
+                  Designed for zero-friction emergencies across all 60 campus corner beacons.
+                </p>
+              </div>
+
+              <ol className="divide-y divide-[#E6E2D9] border-t border-b border-[#E6E2D9] text-sm">
+                <li className="py-3.5 flex items-start gap-3">
+                  <span className="font-mono text-xs text-[#B91C1C] mt-0.5 tabular-nums">01.</span>
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-[#14171A]">Corner location decoded</div>
+                    <div className="text-xs text-[#525862]">
+                      Building, floor level, corner wing, and nearest stairwell lock automatically.
+                    </div>
+                  </div>
+                </li>
+                <li className="py-3.5 flex items-start gap-3">
+                  <span className="font-mono text-xs text-[#B91C1C] mt-0.5 tabular-nums">02.</span>
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-[#14171A]">QRF Command pinged immediately</div>
+                    <div className="text-xs text-[#525862]">
+                      Main Gate QRF receives the alert live and splits open your exact 3D floor.
+                    </div>
+                  </div>
+                </li>
+                <li className="py-3.5 flex items-start gap-3">
+                  <span className="font-mono text-xs text-[#B91C1C] mt-0.5 tabular-nums">03.</span>
+                  <div className="space-y-0.5">
+                    <div className="font-medium text-[#14171A]">Optional details while waiting</div>
+                    <div className="text-xs text-[#525862]">
+                      Tag Medical, Security, or Fire, track responder ETA, or cancel a false alarm.
+                    </div>
+                  </div>
+                </li>
+              </ol>
+
+              <div className="space-y-2.5 pt-1">
                 <button
                   type="button"
-                  onClick={() => setShowLocationPicker((prev) => !prev)}
-                  className="text-[#525862] hover:text-[#14171A] underline underline-offset-4 cursor-pointer"
+                  onClick={onOpenQrPlacards}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md bg-[#14171A] hover:bg-[#2A3038] text-white text-xs font-medium transition-colors cursor-pointer"
                 >
-                  {showLocationPicker ? 'Hide picker' : 'Change corner'}
+                  <QrCode className="w-4 h-4" aria-hidden="true" />
+                  <span>Open Printable Floor QR Placards</span>
                 </button>
-              </div>
 
-              <h1
-                className="text-2xl font-semibold tracking-tight text-[#14171A]"
-                style={{ fontFamily: 'var(--font-display)' }}
-              >
-                {initialBeacon.buildingName}
-              </h1>
-
-              <p className="text-sm text-[#3F454E]">
-                <span>{initialBeacon.floorName}</span>
-                <span aria-hidden="true"> · </span>
-                <span className="font-medium text-[#14171A]">{initialBeacon.sideLabel}</span>
-              </p>
-
-              <p className="text-xs text-[#525862] font-mono tabular-nums">
-                Code {initialBeacon.id} · {route.distanceMeters}m from QRF HQ · Est. ~
-                {formatEta(route.etaSeconds)}
-              </p>
-            </div>
-
-            {/* Optional Test Scan Corner Switcher (cleanly tucked when arriving via real QR scan) */}
-            {showLocationPicker && !trackedPing && (
-              <div className="pt-4 border-t border-[#E6E2D9] space-y-3">
-                <div className="space-y-1.5">
-                  <label
-                    htmlFor="client-building-select"
-                    className="block text-xs font-medium text-[#525862]"
-                  >
-                    Building
-                  </label>
-                  <select
-                    id="client-building-select"
-                    value={initialBeacon.buildingId}
-                    onChange={(e) =>
-                      handleSelectBuilding(e.target.value as DissectableBuildingId)
-                    }
-                    className="w-full min-h-[44px] px-3 rounded-md border border-[#CCC7BC] bg-[#F7F6F3] text-sm text-[#14171A] focus:outline-2 focus:outline-[#B91C1C]"
-                  >
-                    {DISSECTABLE_BUILDING_IDS.map((bId) => (
-                      <option key={bId} value={bId}>
-                        {DISSECTABLE_BUILDINGS[bId].displayName}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <span className="block text-xs font-medium text-[#525862]">Floor</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {buildingSpec.floors.map((fl) => (
-                        <button
-                          key={fl.code}
-                          type="button"
-                          onClick={() => handleSelectFloor(fl.index)}
-                          className={`min-h-[38px] px-2.5 text-xs font-mono font-medium rounded-md border transition-colors cursor-pointer ${
-                            fl.index === initialBeacon.floorIndex
-                              ? 'bg-[#14171A] text-white border-[#14171A]'
-                              : 'bg-white text-[#3F454E] border-[#CCC7BC] hover:bg-[#EFECE6]'
-                          }`}
-                        >
-                          {fl.code}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <span className="block text-xs font-medium text-[#525862]">Corner QR</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {floorBeacons.map((b) => (
-                        <button
-                          key={b.id}
-                          type="button"
-                          onClick={() => onChangeBeacon(b)}
-                          className={`min-h-[38px] px-2.5 text-xs font-mono font-medium rounded-md border transition-colors cursor-pointer ${
-                            b.id === initialBeacon.id
-                              ? 'bg-[#B91C1C] text-white border-[#B91C1C]'
-                              : 'bg-white text-[#3F454E] border-[#CCC7BC] hover:bg-[#EFECE6]'
-                          }`}
-                        >
-                          {b.sideCode}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <FloorCornerSchematic beacon={initialBeacon} />
-          </section>
-
-          {/* Right Column (7 cols): Emergency Type Picker & SOS CTA OR Live QRF Response Tracker */}
-          <section className="lg:col-span-7 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6">
-            {!trackedPing ? (
-              <div className="space-y-6">
-                <div className="space-y-1">
-                  <h2
-                    className="text-xl font-semibold text-[#14171A]"
-                    style={{ fontFamily: 'var(--font-display)' }}
-                  >
-                    1. Select emergency type
-                  </h2>
-                  <p className="text-sm text-[#525862]">
-                    Quick Reaction Force officers at Main Gate receive your exact floor and corner
-                    immediately.
-                  </p>
-                </div>
-
-                {/* 2x2 Tactile Category Picker (>= 68px touch height) */}
-                <div
-                  role="radiogroup"
-                  aria-label="Emergency type"
-                  className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                <a
+                  href="tel:+918046199000"
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] transition-colors"
                 >
-                  {EMERGENCY_CATEGORIES.map((cat) => {
-                    const active = selectedCategory === cat.id;
-                    return (
-                      <button
-                        key={cat.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        onClick={() => setSelectedCategory(cat.id)}
-                        className={`min-h-[76px] p-4 rounded-md border text-left transition-colors cursor-pointer flex items-start gap-3 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C] ${
-                          active
-                            ? 'bg-[#FEF2F2] border-[#B91C1C] text-[#14171A]'
-                            : 'bg-[#F7F6F3] border-[#DDD9D0] text-[#14171A] hover:bg-[#EFECE6]'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 shrink-0 ${
-                            active ? 'text-[#B91C1C]' : 'text-[#525862]'
-                          }`}
-                        >
-                          <CategoryIcon category={cat.id} />
-                        </span>
-                        <span className="space-y-0.5">
-                          <span className="block text-sm font-semibold">{cat.label}</span>
-                          <span className="block text-xs text-[#525862] leading-snug">
-                            {cat.description}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {/* Optional Brief Context Note */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <label htmlFor="sos-note-input" className="font-medium text-[#14171A]">
-                      2. Optional room or situation note
-                    </label>
-                    <span className="font-mono text-[#636A73] tabular-nums">
-                      {noteInput.length}/280
-                    </span>
-                  </div>
-                  <textarea
-                    id="sos-note-input"
-                    rows={2}
-                    maxLength={280}
-                    value={noteInput}
-                    onChange={(e) => setNoteInput(e.target.value)}
-                    placeholder="Example: Student fainted outside Robotics Lab 304, conscious"
-                    className="w-full px-3.5 py-2.5 text-sm text-[#14171A] placeholder:text-[#848B94] bg-[#F7F6F3] border border-[#CCC7BC] rounded-md focus:bg-white focus:outline-2 focus:outline-[#B91C1C]"
-                  />
-                </div>
-
-                {/* Primary Thumb-Reach SOS CTA */}
-                <div className="pt-2 space-y-3">
+                  <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Call Campus Security Desk Directly</span>
+                </a>
+              </div>
+            </aside>
+          </div>
+        ) : (
+          /* MODE B: Verified QR Scanned — Auto-Pinged QRF Immediately + Live Tracker */
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+            {/* Left Column (5 cols): Verified Scanned Location + Zero-3D 2D Corner Schematic */}
+            <section className="lg:col-span-5 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6 space-y-5">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2 text-xs text-[#525862]">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#14171A]">
+                    <MapPin className="w-3.5 h-3.5 text-[#B91C1C]" aria-hidden="true" />
+                    <span>Verified QR Beacon</span>
+                  </span>
                   <button
                     type="button"
-                    disabled={submitting}
-                    onClick={handleSendSos}
-                    data-testid="client-send-sos-btn"
-                    className="w-full min-h-[56px] px-5 py-3.5 rounded-md bg-[#B91C1C] hover:bg-[#991B1B] active:scale-[0.99] disabled:opacity-60 text-white font-semibold text-base transition-all cursor-pointer flex items-center justify-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C]"
+                    onClick={handleTriggerNewScan}
+                    className="text-[#525862] hover:text-[#14171A] underline underline-offset-4 cursor-pointer"
                   >
-                    <ShieldAlert className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {submitting
-                        ? 'Sending SOS to QRF HQ...'
-                        : `Send ${activeCategoryMeta.shortLabel} SOS to QRF`}
-                    </span>
+                    Scan another QR
                   </button>
-
-                  <p className="text-xs text-[#525862] text-center">
-                    Alerts Main Gate QRF HQ directly with your verified beacon{' '}
-                    <span className="font-mono text-[#14171A]">{initialBeacon.id}</span>. No 3D map
-                    download required.
-                  </p>
                 </div>
-              </div>
-            ) : (
-              /* Live QRF Response & ETA Tracker */
-              <div className="space-y-6" data-testid="client-live-tracker">
-                {/* Explicit Status Banner (Color + Text + Icon) */}
-                <div
-                  className={`p-4 rounded-md border flex flex-wrap items-center justify-between gap-3 ${
-                    trackedPing.status === 'resolved'
-                      ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#14532D]'
-                      : trackedPing.status === 'cancelled'
-                        ? 'bg-[#F3F4F6] border-[#D1D5DB] text-[#374151]'
-                        : trackedPing.status === 'dispatched'
-                          ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#78350F]'
-                          : 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
-                  }`}
+
+                <h1
+                  className="text-2xl font-semibold tracking-tight text-[#14171A]"
+                  style={{ fontFamily: 'var(--font-display)' }}
                 >
-                  <div className="flex items-center gap-2.5">
-                    {trackedPing.status === 'resolved' ? (
-                      <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Shield className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    )}
-                    <div>
-                      <div className="text-sm font-semibold">
-                        {trackedPing.status === 'incoming' && 'SOS Received at QRF HQ'}
-                        {trackedPing.status === 'dispatched' && 'QRF Unit Dispatched — En Route'}
-                        {trackedPing.status === 'resolved' && 'Emergency Marked Resolved'}
-                        {trackedPing.status === 'cancelled' && 'Alert Cancelled by Requester'}
-                      </div>
-                      <div className="text-xs opacity-90">
-                        {activeCategoryMeta.label} · Ticket{' '}
-                        <span className="font-mono">{trackedPing.pingId}</span>
+                  {scannedBeacon.buildingName}
+                </h1>
+
+                <p className="text-sm text-[#3F454E]">
+                  <span>{scannedBeacon.floorName}</span>
+                  <span aria-hidden="true"> · </span>
+                  <span className="font-medium text-[#14171A]">{scannedBeacon.sideLabel}</span>
+                </p>
+
+                {route && (
+                  <p className="text-xs text-[#525862] font-mono tabular-nums">
+                    Code {scannedBeacon.id} · {route.distanceMeters}m from QRF HQ · Est. ~
+                    {formatEta(route.etaSeconds)}
+                  </p>
+                )}
+              </div>
+
+              <FloorCornerSchematic beacon={scannedBeacon} />
+            </section>
+
+            {/* Right Column (7 cols): Instant Auto-Ping Live QRF Response & ETA Tracker */}
+            <section className="lg:col-span-7 bg-white border border-[#DDD9D0] rounded-lg p-5 sm:p-6">
+              {trackedPing && (
+                <div className="space-y-5" data-testid="client-live-tracker">
+                  {/* Explicit Status Banner (Color + Text + Icon) */}
+                  <div
+                    className={`p-4 rounded-md border flex flex-wrap items-center justify-between gap-3 ${
+                      trackedPing.status === 'resolved'
+                        ? 'bg-[#F0FDF4] border-[#BBF7D0] text-[#14532D]'
+                        : trackedPing.status === 'cancelled'
+                          ? 'bg-[#F3F4F6] border-[#D1D5DB] text-[#374151]'
+                          : trackedPing.status === 'dispatched'
+                            ? 'bg-[#FFFBEB] border-[#FDE68A] text-[#78350F]'
+                            : 'bg-[#FEF2F2] border-[#FECACA] text-[#7F1D1D]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {trackedPing.status === 'resolved' ? (
+                        <CheckCircle2 className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Shield className="w-5 h-5 shrink-0" aria-hidden="true" />
+                      )}
+                      <div>
+                        <div className="text-sm font-semibold">
+                          {trackedPing.status === 'incoming' && 'SOS Auto-Sent to QRF HQ'}
+                          {trackedPing.status === 'dispatched' && 'QRF Unit Dispatched — En Route'}
+                          {trackedPing.status === 'resolved' && 'Emergency Marked Resolved'}
+                          {trackedPing.status === 'cancelled' && 'Alert Cancelled by Requester'}
+                        </div>
+                        <div className="text-xs opacity-90">
+                          {activeCategoryMeta.label} · Ticket{' '}
+                          <span className="font-mono">{trackedPing.pingId}</span>
+                        </div>
                       </div>
                     </div>
+
+                    {(trackedPing.status === 'incoming' || trackedPing.status === 'dispatched') && (
+                      <div className="text-right">
+                        <div className="text-xs opacity-80">Estimated Arrival</div>
+                        <div className="text-xl font-semibold font-mono tabular-nums">
+                          ~{formatEta(remainingEtaSeconds)}
+                        </div>
+                      </div>
+                    )}
                   </div>
 
-                  {(trackedPing.status === 'incoming' || trackedPing.status === 'dispatched') && (
-                    <div className="text-right">
-                      <div className="text-xs opacity-80">Estimated Arrival</div>
-                      <div className="text-xl font-semibold font-mono tabular-nums">
-                        ~{formatEta(remainingEtaSeconds)}
+                  {/* Optional 1-Tap Live Emergency Type Tagging (updates QRF without delaying alert) */}
+                  {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#14171A]">
+                          Optional: Specify emergency type (updates QRF live)
+                        </span>
+                        {categorySavedToast && (
+                          <span className="font-mono text-[#15803D]">Updated QRF</span>
+                        )}
+                      </div>
+
+                      <div
+                        role="radiogroup"
+                        aria-label="Refine emergency type"
+                        className="grid grid-cols-2 gap-2.5"
+                      >
+                        {EMERGENCY_CATEGORIES.map((cat) => {
+                          const active = trackedPing.category === cat.id;
+                          return (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              data-testid={`client-category-${cat.id}`}
+                              onClick={() => handleSelectCategory(cat.id)}
+                              className={`min-h-[54px] px-3 py-2.5 rounded-md border text-left transition-colors cursor-pointer flex items-center gap-2.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#B91C1C] ${
+                                active
+                                  ? 'bg-[#FEF2F2] border-[#B91C1C] text-[#14171A]'
+                                  : 'bg-[#F7F6F3] border-[#DDD9D0] text-[#14171A] hover:bg-[#EFECE6]'
+                              }`}
+                            >
+                              <span
+                                className={`shrink-0 ${
+                                  active ? 'text-[#B91C1C]' : 'text-[#525862]'
+                                }`}
+                              >
+                                <CategoryIcon category={cat.id} />
+                              </span>
+                              <span className="text-xs sm:text-sm font-semibold leading-tight">
+                                {cat.label}
+                              </span>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}
-                </div>
 
-                {/* 3-Step Live Response Progression */}
-                <ol className="divide-y divide-[#E6E2D9] border-t border-b border-[#E6E2D9]">
-                  {[
-                    {
-                      step: '01',
-                      title: 'Alert received at Main Gate HQ',
-                      detail: `Location locked to ${trackedPing.buildingName} · ${trackedPing.floorName} · ${trackedPing.sideLabel}`,
-                      done: true,
-                    },
-                    {
-                      step: '02',
-                      title: 'Quick Reaction Force dispatched',
-                      detail:
-                        trackedPing.status === 'dispatched' || trackedPing.status === 'resolved'
-                          ? `Responders en route (${trackedPing.distanceMeters}m) via ${trackedPing.nearestAccess}`
-                          : 'Dispatch officer reviewing alert and assigning nearest campus unit',
-                      done:
-                        trackedPing.status === 'dispatched' || trackedPing.status === 'resolved',
-                    },
-                    {
-                      step: '03',
-                      title: 'Responder on site & resolved',
-                      detail:
-                        trackedPing.status === 'resolved'
-                          ? 'Incident closed by QRF Command'
-                          : 'Waiting for QRF arrival at your floor corner',
-                      done: trackedPing.status === 'resolved',
-                    },
-                  ].map((row) => (
-                    <li key={row.step} className="py-3.5 flex items-start gap-3">
-                      <span
-                        className={`font-mono text-xs mt-0.5 tabular-nums ${
-                          row.done ? 'text-[#15803D] font-semibold' : 'text-[#848B94]'
-                        }`}
-                      >
-                        {row.done ? 'DONE' : row.step}
-                      </span>
-                      <div className="space-y-0.5">
-                        <div
-                          className={`text-sm font-medium ${
-                            row.done ? 'text-[#14171A]' : 'text-[#525862]'
+                  {/* 3-Step Live Response Progression */}
+                  <ol className="divide-y divide-[#E6E2D9] border-t border-b border-[#E6E2D9]">
+                    {[
+                      {
+                        step: '01',
+                        title: 'QR auto-ping received at Main Gate HQ',
+                        detail: `Location locked to ${trackedPing.buildingName} · ${trackedPing.floorName} · ${trackedPing.sideLabel}`,
+                        done: true,
+                      },
+                      {
+                        step: '02',
+                        title: 'Quick Reaction Force dispatched',
+                        detail:
+                          trackedPing.status === 'dispatched' || trackedPing.status === 'resolved'
+                            ? `Responders en route (${trackedPing.distanceMeters}m) via ${trackedPing.nearestAccess}`
+                            : 'Dispatch officer viewing your 3D floor cutaway and assigning nearest unit',
+                        done:
+                          trackedPing.status === 'dispatched' || trackedPing.status === 'resolved',
+                      },
+                      {
+                        step: '03',
+                        title: 'Responder on site & resolved',
+                        detail:
+                          trackedPing.status === 'resolved'
+                            ? 'Incident closed by QRF Command'
+                            : 'Waiting for QRF arrival at your floor corner',
+                        done: trackedPing.status === 'resolved',
+                      },
+                    ].map((row) => (
+                      <li key={row.step} className="py-3 flex items-start gap-3">
+                        <span
+                          className={`font-mono text-xs mt-0.5 tabular-nums ${
+                            row.done ? 'text-[#15803D] font-semibold' : 'text-[#848B94]'
                           }`}
                         >
-                          {row.title}
+                          {row.done ? 'DONE' : row.step}
+                        </span>
+                        <div className="space-y-0.5">
+                          <div
+                            className={`text-sm font-medium ${
+                              row.done ? 'text-[#14171A]' : 'text-[#525862]'
+                            }`}
+                          >
+                            {row.title}
+                          </div>
+                          <div className="text-xs text-[#525862]">{row.detail}</div>
                         </div>
-                        <div className="text-xs text-[#525862]">{row.detail}</div>
+                      </li>
+                    ))}
+                  </ol>
+
+                  {/* Calm Guidance While Waiting */}
+                  {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' && (
+                    <div className="p-3.5 rounded-md bg-[#F7F6F3] border border-[#DDD9D0] space-y-1">
+                      <div className="text-xs font-semibold text-[#14171A]">
+                        While QRF is en route
                       </div>
-                    </li>
-                  ))}
-                </ol>
-
-                {/* Calm Guidance While Waiting */}
-                {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' && (
-                  <div className="p-4 rounded-md bg-[#F7F6F3] border border-[#DDD9D0] space-y-1">
-                    <div className="text-xs font-semibold text-[#14171A]">While QRF is en route</div>
-                    <p className="text-sm text-[#3F454E] leading-relaxed">
-                      {activeCategoryMeta.guidance}
-                    </p>
-                  </div>
-                )}
-
-                {/* Live Note Update (while active) */}
-                {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' && (
-                  <div className="space-y-2">
-                    <label htmlFor="live-note-edit" className="block text-xs font-medium text-[#525862]">
-                      Update details for responding officers
-                    </label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <input
-                        id="live-note-edit"
-                        type="text"
-                        maxLength={280}
-                        value={editNoteDraft}
-                        onChange={(e) => setEditNoteDraft(e.target.value)}
-                        className="flex-1 min-h-[44px] px-3.5 rounded-md border border-[#CCC7BC] bg-[#F7F6F3] text-sm text-[#14171A] focus:bg-white focus:outline-2 focus:outline-[#B91C1C]"
-                      />
-                      <button
-                        type="button"
-                        onClick={handleSaveNoteUpdate}
-                        className="min-h-[44px] px-4 rounded-md bg-[#14171A] hover:bg-[#2A3038] text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        {noteSavedToast ? 'Note Sent' : 'Send Update'}
-                      </button>
+                      <p className="text-sm text-[#3F454E] leading-relaxed">
+                        {activeCategoryMeta.guidance}
+                      </p>
                     </div>
-                  </div>
-                )}
+                  )}
 
-                {/* Secondary Actions */}
-                <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E6E2D9]">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' ? (
-                      <button
-                        type="button"
-                        onClick={() => onCancelPing(trackedPing.pingId)}
-                        className="min-h-[44px] px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap cursor-pointer"
+                  {/* Optional Live Note Update (while active) */}
+                  {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' && (
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="live-note-edit"
+                        className="block text-xs font-medium text-[#525862]"
                       >
-                        Mark Safe &amp; Cancel
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setTrackedPingId(null);
-                          setNoteInput('');
-                        }}
-                        className="min-h-[44px] px-4 py-2 rounded-md bg-[#B91C1C] hover:bg-[#991B1B] text-xs font-medium text-white whitespace-nowrap cursor-pointer"
-                      >
-                        Send Another Alert
-                      </button>
-                    )}
+                        Optional room or situation note for responding officers
+                      </label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          id="live-note-edit"
+                          type="text"
+                          maxLength={280}
+                          value={editNoteDraft}
+                          onChange={(e) => setEditNoteDraft(e.target.value)}
+                          placeholder="Example: Outside Lab 304, student fainted"
+                          className="flex-1 min-h-[44px] px-3.5 rounded-md border border-[#CCC7BC] bg-[#F7F6F3] text-sm text-[#14171A] placeholder:text-[#848B94] focus:bg-white focus:outline-2 focus:outline-[#B91C1C]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleSaveNoteUpdate}
+                          className="min-h-[44px] px-4 rounded-md bg-[#14171A] hover:bg-[#2A3038] text-white text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {noteSavedToast ? 'Note Sent' : 'Send Update'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
-                    <a
-                      href="tel:+918046199000"
-                      className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap"
+                  {/* Secondary Actions */}
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E6E2D9]">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {trackedPing.status !== 'resolved' && trackedPing.status !== 'cancelled' ? (
+                        <button
+                          type="button"
+                          onClick={handleCancelActivePing}
+                          className="min-h-[44px] px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap cursor-pointer"
+                        >
+                          False Alarm · Cancel Alert
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleTriggerNewScan}
+                          className="min-h-[44px] px-4 py-2 rounded-md bg-[#B91C1C] hover:bg-[#991B1B] text-xs font-medium text-white whitespace-nowrap cursor-pointer"
+                        >
+                          Scan Another Corner QR
+                        </button>
+                      )}
+
+                      <a
+                        href="tel:+918046199000"
+                        className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-md border border-[#CCC7BC] bg-white hover:bg-[#EFECE6] text-xs font-medium text-[#14171A] whitespace-nowrap"
+                      >
+                        <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Call Security Desk</span>
+                      </a>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => onOpenQrfDemo(scannedBeacon.buildingId)}
+                      className="min-h-[44px] text-xs font-medium text-[#B91C1C] hover:text-[#991B1B] underline underline-offset-4 whitespace-nowrap cursor-pointer"
                     >
-                      <Phone className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Call Security Desk</span>
-                    </a>
+                      See this alert in QRF 3D Command
+                    </button>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onOpenQrfDemo(initialBeacon.buildingId)}
-                    className="min-h-[44px] text-xs font-medium text-[#B91C1C] hover:text-[#991B1B] underline underline-offset-4 whitespace-nowrap cursor-pointer"
-                  >
-                    See this alert in QRF 3D Command
-                  </button>
                 </div>
-              </div>
-            )}
-          </section>
-        </div>
+              )}
+            </section>
+          </div>
+        )}
       </main>
     </div>
   );
-}
-
-/** Resolve initial beacon safely when opening Client SOS without a QR param */
-export function resolveDefaultClientBeacon(qrBeacon: QRBeacon | null): QRBeacon {
-  return qrBeacon ?? getQRBeaconById('ENG-3F-NW')!;
 }
