@@ -5,6 +5,7 @@ import { parseScannedQrPayload, type QRBeacon } from '../campus/qrDispatch';
 
 export interface QrCameraScannerProps {
   onScanBeacon: (beacon: QRBeacon) => void;
+  onSwitchToManual?: () => void;
 }
 
 type CameraStatus = 'starting' | 'active' | 'denied' | 'unsupported';
@@ -14,7 +15,10 @@ type CameraStatus = 'starting' | 'active' | 'denied' | 'unsupported';
  * Uses a detached offscreen canvas in memory so zero WebGL/DOM canvases are mounted,
  * and includes a 1-tap photo QR fallback for devices without live camera access.
  */
-export function QrCameraScanner({ onScanBeacon }: QrCameraScannerProps) {
+export function QrCameraScanner({
+  onScanBeacon,
+  onSwitchToManual,
+}: QrCameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
@@ -241,15 +245,28 @@ export function QrCameraScanner({ onScanBeacon }: QrCameraScannerProps) {
               </p>
             </div>
 
-            {cameraStatus === 'denied' && (
-              <button
-                type="button"
-                onClick={() => setRetryNonce((n) => n + 1)}
-                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white text-[#14171A] hover:bg-[#EFECE6] text-xs font-semibold transition-colors cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retry Camera</span>
-              </button>
+            {(cameraStatus === 'denied' || cameraStatus === 'unsupported') && (
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                {cameraStatus === 'denied' && (
+                  <button
+                    type="button"
+                    onClick={() => setRetryNonce((n) => n + 1)}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-md bg-white text-[#14171A] hover:bg-[#EFECE6] text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Retry Camera</span>
+                  </button>
+                )}
+                {onSwitchToManual && (
+                  <button
+                    type="button"
+                    onClick={onSwitchToManual}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-md bg-[#B91C1C] hover:bg-[#991B1B] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <span>Enter Location Manually</span>
+                  </button>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -290,7 +307,7 @@ export function QrCameraScanner({ onScanBeacon }: QrCameraScannerProps) {
           type="button"
           onClick={() => fileInputRef.current?.click()}
           data-testid="qr-photo-upload-btn"
-          className="min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-[#CCC7BC] bg-[#F7F6F3] hover:bg-[#EFECE6] text-sm font-medium text-[#14171A] transition-colors cursor-pointer"
+          className="min-h-[46px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-md border border-[#CCC7BC] bg-[#F7F6F3] hover:bg-[#EFECE6] text-sm font-medium text-[#14171A] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         >
           <ImageUp className="w-4 h-4 text-[#525862]" aria-hidden="true" />
           <span>Scan QR from Photo</span>
