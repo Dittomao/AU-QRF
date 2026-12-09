@@ -1,0 +1,6 @@
+{
+  "name": "Alliance University, Anekal — 3D Campus Model",
+  "description": "Interactive 3D architectural model of Alliance University Central Campus in Anekal, Bengaluru featuring academic blocks, Central Library, Kalataranga Auditorium, residential enclaves, and landscaped grounds.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
